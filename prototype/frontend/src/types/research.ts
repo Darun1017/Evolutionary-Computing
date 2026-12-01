@@ -312,8 +312,11 @@ export interface MatchEndPayload {
 export interface CounterGenEntry {
   generation: number;
   best_fitness: number;
+  mean_fitness?: number;
   best_win_rate: number;
+  mean_win_rate?: number;
   best_e_i: number;
+  mean_e_i?: number;
   mean_mu_i: number;
   champion_20d: number[];
   counter_deltas: number[];
@@ -357,4 +360,85 @@ export interface CounterEvolutionDoc {
   } | null;
   status: string;
   elapsed_seconds?: number;
+}
+
+export type StrategySource =
+  | "Tab 2: Human RTS Gameplay"
+  | "Tab 3: Gemini Prompt Strategy"
+  | "Tab 4: Manual 20D Sliders";
+
+export interface SyncedStrategyMetadata {
+  title?: string;
+  summary?: string;
+  opponent?: string;
+  map?: string;
+  winner?: number;
+  cycles?: number;
+  prompt?: string;
+  genes?: ExtractedGene[];
+  telemetry?: Record<string, unknown>;
+}
+
+export interface MapCatalogItem {
+  id: string;
+  label: string;
+  path: string;
+  size: string;
+}
+
+export interface HumanMatchResult {
+  session_id: string;
+  winner: number;
+  cycles: number;
+  opponent: string;
+  map: string;
+  vector: number[];
+  archetype: string;
+  genes: ExtractedGene[];
+  telemetry: ArenaTelemetry;
+  summary: ExtractedStrategy["summary"];
+}
+
+export interface GeminiTranslationResult {
+  strategy_name: string;
+  summary: string;
+  prompt: string;
+  vector: number[];
+  genes: ExtractedGene[];
+  model: string;
+}
+
+export interface ChampionInfo {
+  key: string;
+  name: string;
+  family: string;
+  overall_winrate: number;
+  h2h_winrate: number;
+  weights: number[];
+}
+
+export interface DirectChampionshipMatchup {
+  key: string;
+  name: string;
+  rival_weights: number[];
+  ai_wins: number;
+  evaluator_wins: number;
+  draws: number;
+  ai_win_rate: number;
+  games: ShowdownGame[];
+  tactical_edges: TacticalEdge[];
+}
+
+export interface DirectChampionshipResult {
+  map_size: string;
+  games_per_rival: number;
+  total_games: number;
+  ai_wins: number;
+  evaluator_wins: number;
+  draws: number;
+  ai_win_rate: number;
+  theta_evaluator: number[];
+  matchups: DirectChampionshipMatchup[];
+  featured_rival: DirectChampionshipMatchup | null;
+  elapsed_seconds: number;
 }

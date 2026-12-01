@@ -507,6 +507,18 @@ def _configure_map_for_mode(map_mode: str, run_id: str) -> Tuple[str, Optional[P
         return "maps/8x8/basesWorkers8x8.xml", None, 8, 8, False
     if map_mode == "16x16":
         return "maps/16x16/basesWorkers16x16.xml", None, 16, 16, False
+    static_32_maps = {
+        "arena_chambers_32x32": "maps/arena_chambers_32x32.xml",
+        "chambers32x32": "maps/chambers32x32.xml",
+        "fortress_corridors_32x32": "maps/fortress_corridors_32x32.xml",
+        "cross_barricade_32x32": "maps/cross_barricade_32x32.xml",
+        "basesWorkers32x32A": "maps/basesWorkers32x32A.xml",
+    }
+    if map_mode in static_32_maps:
+        return static_32_maps[map_mode], None, 32, 32, False
+    if map_mode.startswith("maps/") and map_mode.endswith(".xml"):
+        dim = 16 if "16x16" in map_mode else (8 if "8x8" in map_mode else 32)
+        return map_mode, None, dim, dim, False
     rel = f"maps/temp_proto_{run_id}.xml"
     abs_path = Path(sem7.MICRORTS_DIR) / rel
     return rel, abs_path, 32, 32, True
@@ -1244,8 +1256,11 @@ def run_counter_evolution(
                 best_b = max(pop_b, key=lambda b: getattr(b, "select_score", b.e_i))
                 champ_weights = sem7.combine_subagents(best_a, best_b)
                 best_fit = max(max(fits_a), max(fits_b))
+                mean_fit = (sem7.mean(fits_a) + sem7.mean(fits_b)) / 2.0
                 best_wr = max(max(win_rates_a), max(win_rates_b))
+                mean_wr = (sem7.mean(win_rates_a) + sem7.mean(win_rates_b)) / 2.0
                 best_ei = (best_a.e_i + best_b.e_i) / 2.0
+                mean_ei = (sem7.mean([a.e_i for a in pop_a]) + sem7.mean([b.e_i for b in pop_b])) / 2.0
                 mean_mui = (sem7.mean([a.mu_i for a in pop_a]) + sem7.mean([b.mu_i for b in pop_b])) / 2.0
 
                 pop_a, arch_a, _ = instrumented_select_and_reproduce(
@@ -1324,16 +1339,22 @@ def run_counter_evolution(
                 champ_now = max(arch, key=lambda a: getattr(a, "select_score", a.e_i)) if arch else best_agent
                 champ_weights = champ_now.params[:]
                 best_fit = max(fits)
+                mean_fit = sem7.mean(fits)
                 best_wr = max(win_rates)
+                mean_wr = sem7.mean(win_rates)
                 best_ei = best_agent.e_i
+                mean_ei = sem7.mean([a.e_i for a in pop])
                 mean_mui = sem7.mean([a.mu_i for a in pop])
 
             deltas = [round(champ_weights[j] - theta_eval[j], 4) for j in range(sem7.D)]
             gen_entry = {
                 "generation": gen,
                 "best_fitness": round(float(best_fit), 4),
+                "mean_fitness": round(float(mean_fit), 4),
                 "best_win_rate": round(float(best_wr), 2),
+                "mean_win_rate": round(float(mean_wr), 2),
                 "best_e_i": round(float(best_ei), 4),
+                "mean_e_i": round(float(mean_ei), 4),
                 "mean_mu_i": round(float(mean_mui), 4),
                 "champion_20d": _round_vec(champ_weights, 4),
                 "counter_deltas": deltas,
@@ -1440,3 +1461,99 @@ def _interpret_gene_shift(name: str, ai_v: float, ev_v: float) -> str:
         "focus_fire": ("Concentrates fire on single targets" if d > 0 else "Spreads damage across multiple threats"),
     }
     return notes.get(name, f"Shifted {direction} ({ai_v:.2f} vs {ev_v:.2f})")
+
+
+def get_pre_evolved_champions() -> Dict[str, Dict[str, Any]]:
+    """
+    Loads real pre-evolved champion vectors for CCE-TDCCEA, TD-CCEA-Upgraded,
+    EC-SA-TDCCEA-Upgraded, and Standard CCEA from 5th Run/SEM7_ERv2_results.json.
+    """
+    target_keys = ["cce", "td_up", "ec_sa_up", "std_ccea"]
+    champions: Dict[str, Dict[str, Any]] = {}
+    res_path = REPO_ROOT / "5th Run" / "SEM7_ERv2_results.json"
+    if res_path.is_file():
+        with open(res_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        for item in data.get("vs_bots", []):
+            k = item.get("key")
+            if k in target_keys:
+                champions[k] = {
+                    "key": k,
+                    "name": item.get("name", k),
+                    "family": item.get("family", ""),
+                    "overall_winrate": round(float(item.get("overall_winrate", 0.0)), 1),
+                    "h2h_winrate": round(float(item.get("h2h_winrate", 0.0)), 1),
+                    "weights": _round_vec(item["weights"], 4),
+                }
+    return champions
+
+
+def run_direct_championship(
+    theta_evaluator: List[float],
+    map_size: str = "16x16",
+    games_per_rival: int = 4,
+    n_workers: int = 8,
+    rival_keys: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """
+    Tab 5 Direct Championship Mode: pits theta_evaluator head-to-head against
+    pre-evolved champions from CCE-TDCCEA, TD-CCEA-Upgraded, EC-SA-TDCCEA-Upgraded,
+    and Standard CCEA on the selected map.
+    """
+    theta_eval = [sem7.clamp01(x) for x in theta_evaluator[:sem7.D]]
+    if len(theta_eval) < sem7.D:
+        theta_eval += [0.5] * (sem7.D - len(theta_eval))
+
+    champions = get_pre_evolved_champions()
+    selected = [k for k in (rival_keys or ["cce", "td_up", "ec_sa_up", "std_ccea"]) if k in champions]
+    map_rel, _, _, _, _ = _configure_map_for_mode(map_size, "champ")
+
+    workers = max(1, min(n_workers, (os.cpu_count() or 6)))
+    pool = MapAwareGamePool(workers, map_path=map_rel, is_mock=False)
+    matchups: List[Dict[str, Any]] = []
+    tot_eval_wins = 0
+    tot_ai_wins = 0
+    tot_draws = 0
+
+    t0 = time.time()
+    try:
+        pool.start()
+        for k in selected:
+            rival = champions[k]
+            games = pool.run_h2h_detailed(rival["weights"], theta_eval, games_per_rival)
+            ai_w = sum(1 for g in games if g["winner"] == "ai")
+            ev_w = sum(1 for g in games if g["winner"] == "evaluator")
+            dr = sum(1 for g in games if g["winner"] == "draw")
+            tot_ai_wins += ai_w
+            tot_eval_wins += ev_w
+            tot_draws += dr
+            matchups.append({
+                "key": k,
+                "name": rival["name"],
+                "rival_weights": rival["weights"],
+                "ai_wins": ai_w,
+                "evaluator_wins": ev_w,
+                "draws": dr,
+                "ai_win_rate": round((ai_w / max(1, len(games))) * 100.0, 1),
+                "games": games,
+                "tactical_edges": _build_tactical_edge_breakdown(rival["weights"], theta_eval),
+            })
+    finally:
+        pool.stop()
+
+    total_games = tot_ai_wins + tot_eval_wins + tot_draws
+    best_rival = max(matchups, key=lambda m: (m["ai_wins"], -m["evaluator_wins"])) if matchups else None
+
+    return {
+        "map_size": map_size,
+        "games_per_rival": games_per_rival,
+        "total_games": total_games,
+        "ai_wins": tot_ai_wins,
+        "evaluator_wins": tot_eval_wins,
+        "draws": tot_draws,
+        "ai_win_rate": round((tot_ai_wins / max(1, total_games)) * 100.0, 1),
+        "theta_evaluator": _round_vec(theta_eval, 4),
+        "matchups": matchups,
+        "featured_rival": best_rival,
+        "elapsed_seconds": round(time.time() - t0, 2),
+    }

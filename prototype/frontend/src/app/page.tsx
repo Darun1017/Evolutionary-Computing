@@ -1,21 +1,28 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Cpu, Gamepad2, GitCompareArrows, Swords } from "lucide-react";
+import {
+  Cpu,
+  Gamepad2,
+  GitCompareArrows,
+  Sliders,
+  Sparkles,
+  Swords,
+} from "lucide-react";
 import { fetchHealth } from "@/lib/api";
+import { StrategyProvider, useStrategyContext } from "@/context/StrategyContext";
 import { Tab1CoEvolution } from "@/components/Tab1CoEvolution";
-import { Tab2EvaluatorArena } from "@/components/Tab2EvaluatorArena";
-import { Tab3CounterShowdown } from "@/components/Tab3CounterShowdown";
+import { Tab2HumanArena } from "@/components/Tab2HumanArena";
+import { Tab3GeminiStrategy } from "@/components/Tab3GeminiStrategy";
+import { Tab4ManualSliders } from "@/components/Tab4ManualSliders";
+import { Tab5FinalShowdown } from "@/components/Tab5FinalShowdown";
 
-type TabId = "tab1" | "tab2" | "tab3";
+type TabId = "tab1" | "tab2" | "tab3" | "tab4" | "tab5";
 
-export default function HomePage() {
+function ShowcaseShell() {
   const [activeTab, setActiveTab] = useState<TabId>("tab1");
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
-
-  // Shared state passed from Tab 2 -> Tab 3
-  const [evaluatorVector, setEvaluatorVector] = useState<number[] | null>(null);
-  const [evaluatorSourceLabel, setEvaluatorSourceLabel] = useState<string>("");
+  const { evaluatorVector, vectorSource } = useStrategyContext();
 
   useEffect(() => {
     let mounted = true;
@@ -35,11 +42,42 @@ export default function HomePage() {
     };
   }, []);
 
-  const handleSendToTab3 = (theta: number[], label: string) => {
-    setEvaluatorVector(theta);
-    setEvaluatorSourceLabel(label);
-    setActiveTab("tab3");
-  };
+  const tabs: {
+    id: TabId;
+    label: string;
+    icon: React.ReactNode;
+    badge?: string;
+  }[] = [
+    {
+      id: "tab1",
+      label: "Tab 1 · Multi-Algorithm Co-Evolution",
+      icon: <GitCompareArrows className="h-3.5 w-3.5" />,
+    },
+    {
+      id: "tab2",
+      label: "Tab 2 · Human RTS Arena",
+      icon: <Gamepad2 className="h-3.5 w-3.5" />,
+      badge: vectorSource === "Tab 2: Human RTS Gameplay" ? "Synced" : undefined,
+    },
+    {
+      id: "tab3",
+      label: "Tab 3 · Gemini Prompt Strategy",
+      icon: <Sparkles className="h-3.5 w-3.5" />,
+      badge: vectorSource === "Tab 3: Gemini Prompt Strategy" ? "Synced" : undefined,
+    },
+    {
+      id: "tab4",
+      label: "Tab 4 · Manual 20D Sliders",
+      icon: <Sliders className="h-3.5 w-3.5" />,
+      badge: vectorSource === "Tab 4: Manual 20D Sliders" ? "Synced" : undefined,
+    },
+    {
+      id: "tab5",
+      label: "Tab 5 · Final Showdown Arena",
+      icon: <Swords className="h-3.5 w-3.5" />,
+      badge: evaluatorVector ? "θ_eval ready" : undefined,
+    },
+  ];
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
@@ -62,6 +100,11 @@ export default function HomePage() {
             </div>
 
             <div className="flex items-center gap-2">
+              {vectorSource && (
+                <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-800">
+                  Synced: {vectorSource}
+                </span>
+              )}
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold ${
                   backendOnline === true
@@ -89,72 +132,69 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* 3 Primary Tabs */}
+          {/* 5 Primary Tabs */}
           <nav className="mt-3 flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => setActiveTab("tab1")}
-              className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition ${
-                activeTab === "tab1"
-                  ? "border-slate-900 bg-slate-900 text-white shadow-xs"
-                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <GitCompareArrows className="h-3.5 w-3.5" />
-              Tab 1 · Multi-Algorithm Co-Evolution
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("tab2")}
-              className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition ${
-                activeTab === "tab2"
-                  ? "border-slate-900 bg-slate-900 text-white shadow-xs"
-                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <Gamepad2 className="h-3.5 w-3.5" />
-              Tab 2 · Evaluator Arena (Human vs. Bot)
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("tab3")}
-              className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition ${
-                activeTab === "tab3"
-                  ? "border-slate-900 bg-slate-900 text-white shadow-xs"
-                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <Swords className="h-3.5 w-3.5" />
-              Tab 3 · Counter-Evolution & Showdown
-              {evaluatorVector && (
-                <span className="rounded-full bg-amber-500 px-1.5 py-0.2 font-mono text-[10px] font-bold text-white">
-                  θ_eval ready
-                </span>
-              )}
-            </button>
+            {tabs.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                    isActive
+                      ? "border-slate-900 bg-slate-900 text-white shadow-xs"
+                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  {tab.icon}
+                  {tab.label}
+                  {tab.badge && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] font-bold ${
+                        tab.id === "tab5"
+                          ? "bg-amber-500 text-white"
+                          : isActive
+                          ? "bg-emerald-400 text-slate-900"
+                          : "bg-emerald-100 text-emerald-800"
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </nav>
         </div>
       </header>
 
-      {/* Main Content — All tabs remain mounted to preserve active SSE/WS streams */}
+      {/* Main Content — All 5 tabs stay mounted to preserve active streams & state */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6">
         <div className={activeTab === "tab1" ? "block" : "hidden"}>
           <Tab1CoEvolution />
         </div>
         <div className={activeTab === "tab2" ? "block" : "hidden"}>
-          <Tab2EvaluatorArena onSendToTab3={handleSendToTab3} />
+          <Tab2HumanArena />
         </div>
         <div className={activeTab === "tab3" ? "block" : "hidden"}>
-          <Tab3CounterShowdown
-            evaluatorVector={evaluatorVector}
-            evaluatorSourceLabel={evaluatorSourceLabel}
-            onUpdateEvaluatorVector={(vec) => {
-              setEvaluatorVector(vec);
-              setEvaluatorSourceLabel("Manual Preset");
-            }}
-          />
+          <Tab3GeminiStrategy />
+        </div>
+        <div className={activeTab === "tab4" ? "block" : "hidden"}>
+          <Tab4ManualSliders />
+        </div>
+        <div className={activeTab === "tab5" ? "block" : "hidden"}>
+          <Tab5FinalShowdown />
         </div>
       </main>
     </div>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <StrategyProvider>
+      <ShowcaseShell />
+    </StrategyProvider>
   );
 }

@@ -1,7 +1,7 @@
 """
 main.py
-FastAPI backend bridging the Next.js prototype dashboard with the
-SEM7_ERv2.py evolutionary engines and Java microRTS worker/interactive processes.
+FastAPI backend bridging the 5-Tab Next.js prototype dashboard with
+Codes/SEM7_ERv2.py, Gemini API strategy translation, and Java microRTS runners.
 """
 
 import asyncio
@@ -16,15 +16,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from arena_manager import ArenaManager
+from arena_manager import ArenaManager, MAP_CATALOG
 from engine import (
     ALGORITHM_INFO,
     AVAILABLE_OPPONENTS,
     DEFAULT_ALGORITHMS,
+    get_pre_evolved_champions,
     run_coevolution_experiment,
     run_counter_evolution,
+    run_direct_championship,
     stop_all_active_pools,
 )
+from gemini_translator import translate_prompt_to_strategy
+from human_match_manager import HumanMatchManager
 from run_logger import list_run_logs, load_run_log, make_run_id, save_run_log
 from strategy_extractor import GENE_METADATA, MACRO_INDICES, MICRO_INDICES, WEIGHT_NAMES
 
@@ -34,7 +38,7 @@ class StartRunRequest(BaseModel):
     target_opponent: str = "LightRush"
     generations: int = Field(default=5, ge=1, le=30)
     pop_size: int = Field(default=8, ge=4, le=30)
-    map_mode: str = "16x16"  # "8x8" | "16x16" | "32x32_progressive"
+    map_mode: str = "16x16"
     k_games: int = Field(default=2, ge=1, le=10)
     val_games: int = Field(default=2, ge=0, le=20)
     workers: int = Field(default=8, ge=1, le=16)
@@ -42,10 +46,21 @@ class StartRunRequest(BaseModel):
     is_mock: bool = False
 
 
-class StartArenaRequest(BaseModel):
-    mode: str = "web"  # "web" | "gui"
+class StartHumanMatchRequest(BaseModel):
     opponent_bot: str = "LightRush"
-    map_size: str = "8x8"  # "8x8" | "16x16"
+    map_size: str = "16x16"
+    max_cycles: int = Field(default=8000, ge=500, le=15000)
+
+
+class GeminiTranslateRequest(BaseModel):
+    prompt: str = Field(..., min_length=3)
+    api_key: Optional[str] = None
+
+
+class StartArenaRequest(BaseModel):
+    mode: str = "web"
+    opponent_bot: str = "LightRush"
+    map_size: str = "8x8"
     max_cycles: int = Field(default=4500, ge=500, le=12000)
     period_ms: int = Field(default=95, ge=15, le=400)
 
@@ -59,7 +74,7 @@ class StartCounterRequest(BaseModel):
     theta_evaluator: List[float] = Field(..., min_length=20, max_length=20)
     generations: int = Field(default=5, ge=1, le=25)
     pop_size: int = Field(default=8, ge=4, le=24)
-    map_size: str = "16x16"  # "8x8" | "16x16" | "32x32_progressive"
+    map_size: str = "16x16"
     k_games: int = Field(default=2, ge=1, le=8)
     h2h_games: int = Field(default=6, ge=2, le=20)
     workers: int = Field(default=8, ge=1, le=16)
@@ -67,12 +82,21 @@ class StartCounterRequest(BaseModel):
     is_mock: bool = False
 
 
-class WatchShowdownRequest(BaseModel):
-    p0_weights: List[float] = Field(..., min_length=20, max_length=20)
-    p1_weights: List[float] = Field(..., min_length=20, max_length=20)
+class DirectChampionshipRequest(BaseModel):
+    theta_evaluator: List[float] = Field(..., min_length=20, max_length=20)
     map_size: str = "16x16"
-    mode: str = "web"  # "web" | "gui"
-    period_ms: int = Field(default=35, ge=15, le=250)
+    games_per_rival: int = Field(default=4, ge=2, le=12)
+    rival_keys: Optional[List[str]] = None
+
+
+class WatchMatchRequest(BaseModel):
+    p0_weights: List[float] = Field(..., min_length=20, max_length=20)
+    p1_weights: Optional[List[float]] = Field(default=None, min_length=20, max_length=20)
+    p1_bot: Optional[str] = None
+    map_size: str = "16x16"
+    mode: str = "web"
+    period_ms: int = Field(default=35, ge=10, le=250)
+    max_cycles: int = Field(default=6000, ge=500, le=12000)
 
 
 class RunJob:
@@ -80,7 +104,7 @@ class RunJob:
         self.job_id = job_id
         self.stop_event = threading.Event()
         self.events: List[Dict[str, Any]] = []
-        self.subscribers: List[tuple] = []  # (loop, asyncio.Queue)
+        self.subscribers: List[tuple] = []
         self.lock = threading.Lock()
         self.done = False
         self.result: Optional[Dict[str, Any]] = None
@@ -115,6 +139,7 @@ ACTIVE_RUNS: Dict[str, RunJob] = {}
 ACTIVE_COUNTERS: Dict[str, RunJob] = {}
 JOBS_LOCK = threading.Lock()
 ARENA_MANAGER = ArenaManager()
+HUMAN_MATCH_MANAGER = HumanMatchManager()
 
 
 @asynccontextmanager
@@ -125,11 +150,12 @@ async def lifespan(_app: FastAPI):
             job.stop_event.set()
     stop_all_active_pools()
     ARENA_MANAGER.cleanup_all()
+    HUMAN_MATCH_MANAGER.cleanup_all()
 
 
 app = FastAPI(
-    title="TD-CCEA Interactive Research Prototype API",
-    version="1.0.0",
+    title="TD-CCEA 5-Tab Research Showcase & Human Arena API",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -153,7 +179,19 @@ def health() -> Dict[str, Any]:
         "macro_indices": MACRO_INDICES,
         "micro_indices": MICRO_INDICES,
         "gene_metadata": GENE_METADATA,
+        "maps": MAP_CATALOG,
+        "champions": get_pre_evolved_champions(),
     }
+
+
+@app.get("/api/maps")
+def get_maps() -> Dict[str, Any]:
+    return {"maps": MAP_CATALOG}
+
+
+@app.get("/api/champions")
+def get_champions() -> Dict[str, Any]:
+    return {"champions": get_pre_evolved_champions()}
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -272,8 +310,127 @@ def get_run(run_id: str) -> Dict[str, Any]:
 
 
 # ═══════════════════════════════════════════════════════════════
-#  TAB 2: EVALUATOR ARENA (HUMAN VS BOT -> 20D VECTOR)
+#  TAB 2: GENUINE HUMAN RTS MATCH (JAVA HumanRTSFrame)
 # ═══════════════════════════════════════════════════════════════
+
+def _resolve_opponent_spec(bot_name: str) -> str:
+    if bot_name == "EvolvedBrainAI":
+        champs = get_pre_evolved_champions()
+        champ = champs.get("ec_sa_up") or champs.get("td_up") or champs.get("cce")
+        if champ:
+            return "EVOLVED:" + ";".join(f"{float(w):.4f}" for w in champ["weights"])
+        return "LightRush"
+    return bot_name
+
+
+@app.post("/api/human-match/start")
+def start_human_match(req: StartHumanMatchRequest) -> Dict[str, Any]:
+    opp_spec = _resolve_opponent_spec(req.opponent_bot)
+    sess = HUMAN_MATCH_MANAGER.start_match(
+        opponent_spec=opp_spec,
+        opponent_label=req.opponent_bot,
+        map_name=req.map_size,
+        max_cycles=req.max_cycles,
+    )
+    return {
+        "session_id": sess.session_id,
+        "opponent_bot": req.opponent_bot,
+        "map_path": sess.map_path,
+    }
+
+
+@app.get("/api/human-match/{session_id}/stream")
+async def stream_human_match(session_id: str):
+    sess = HUMAN_MATCH_MANAGER.get(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Human match session not found")
+
+    async def _gen():
+        loop = asyncio.get_running_loop()
+        q = sess.subscribe(loop)
+        try:
+            while True:
+                try:
+                    evt = await asyncio.wait_for(q.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                etype = evt.get("type", "tick")
+                payload = evt.get("data", {})
+                yield f"event: {etype}\ndata: {json.dumps(payload)}\n\n"
+                if etype in ("complete", "closed", "error"):
+                    break
+        finally:
+            sess.unsubscribe(q)
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/human-match/{session_id}/finish")
+def finish_human_match(session_id: str) -> Dict[str, Any]:
+    sess = HUMAN_MATCH_MANAGER.get(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Human match session not found")
+    sess.finish()
+    return {"status": "finishing", "session_id": session_id}
+
+
+@app.post("/api/human-match/{session_id}/stop")
+def stop_human_match(session_id: str) -> Dict[str, Any]:
+    stopped = HUMAN_MATCH_MANAGER.stop(session_id)
+    if not stopped:
+        raise HTTPException(status_code=404, detail="Human match session not found")
+    return {"status": "stopped", "session_id": session_id}
+
+
+# ═══════════════════════════════════════════════════════════════
+#  TAB 3: GEMINI NATURAL LANGUAGE STRATEGY TRANSLATOR
+# ═══════════════════════════════════════════════════════════════
+
+@app.post("/api/gemini/translate")
+def gemini_translate(req: GeminiTranslateRequest) -> Dict[str, Any]:
+    try:
+        return translate_prompt_to_strategy(req.prompt, api_key=req.api_key)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Gemini translation error: {e}")
+
+
+# ═══════════════════════════════════════════════════════════════
+#  SHARED LIVE MAP SIMULATION & VISUAL VIEWER (TABS 3, 4, 5)
+# ═══════════════════════════════════════════════════════════════
+
+@app.post("/api/match/watch")
+@app.post("/api/showdown/watch")
+def watch_match(req: WatchMatchRequest) -> Dict[str, Any]:
+    if req.p1_weights is not None:
+        p1_spec: Any = req.p1_weights
+        p1_str = "EVOLVED:" + ";".join(f"{float(w):.4f}" for w in req.p1_weights)
+    else:
+        bot = req.p1_bot or "LightRush"
+        p1_spec = _resolve_opponent_spec(bot)
+        p1_str = str(p1_spec)
+
+    if req.mode == "gui":
+        pid = ARENA_MANAGER.launch_swing_visual(req.p0_weights, p1_spec, req.map_size, max_cycles=req.max_cycles)
+        return {"mode": "gui", "pid": pid}
+
+    w0 = "EVOLVED:" + ";".join(f"{float(w):.4f}" for w in req.p0_weights)
+    sess = ARENA_MANAGER.create_session(
+        mode="watch",
+        ai1_spec=w0,
+        ai2_spec=p1_str,
+        map_size=req.map_size,
+        max_cycles=req.max_cycles,
+        period_ms=req.period_ms,
+    )
+    return {"mode": "web", "session_id": sess.session_id, "map_size": req.map_size}
+
 
 @app.post("/api/arena/start")
 def start_arena(req: StartArenaRequest) -> Dict[str, Any]:
@@ -360,7 +517,7 @@ async def arena_websocket(websocket: WebSocket, session_id: str):
 
 
 # ═══════════════════════════════════════════════════════════════
-#  TAB 3: COUNTER-EVOLUTION & FINAL SHOWDOWN
+#  TAB 5: COUNTER-EVOLUTION & DIRECT CHAMPIONSHIP SHOWDOWN
 # ═══════════════════════════════════════════════════════════════
 
 @app.post("/api/counter/start")
@@ -432,20 +589,13 @@ def get_counter(counter_id: str) -> Dict[str, Any]:
     return job.result
 
 
-@app.post("/api/showdown/watch")
-def watch_showdown(req: WatchShowdownRequest) -> Dict[str, Any]:
-    if req.mode == "gui":
-        pid = ARENA_MANAGER.launch_swing_visual(req.p0_weights, req.p1_weights, req.map_size)
-        return {"mode": "gui", "pid": pid}
-
-    w0 = "EVOLVED:" + ";".join(f"{float(w):.4f}" for w in req.p0_weights)
-    w1 = "EVOLVED:" + ";".join(f"{float(w):.4f}" for w in req.p1_weights)
-    sess = ARENA_MANAGER.create_session(
-        mode="watch",
-        ai1_spec=w0,
-        ai2_spec=w1,
-        map_size=req.map_size,
-        max_cycles=6000,
-        period_ms=req.period_ms,
+@app.post("/api/championship/run")
+async def run_championship(req: DirectChampionshipRequest) -> Dict[str, Any]:
+    return await asyncio.to_thread(
+        run_direct_championship,
+        req.theta_evaluator,
+        req.map_size,
+        req.games_per_rival,
+        8,
+        req.rival_keys,
     )
-    return {"mode": "web", "session_id": sess.session_id, "map_size": req.map_size}

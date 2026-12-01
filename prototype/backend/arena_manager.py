@@ -27,13 +27,23 @@ def _classpath() -> str:
     return os.pathsep.join(["lib/*", "bin", str(BRIDGE_BIN)])
 
 
+MAP_CATALOG: List[Dict[str, str]] = [
+    {"id": "16x16", "label": "16×16 Standard (basesWorkers16x16)", "path": "maps/16x16/basesWorkers16x16.xml", "size": "16x16"},
+    {"id": "arena_chambers_32x32", "label": "32×32 Arena Chambers", "path": "maps/arena_chambers_32x32.xml", "size": "32x32"},
+    {"id": "chambers32x32", "label": "32×32 Chambers", "path": "maps/chambers32x32.xml", "size": "32x32"},
+    {"id": "fortress_corridors_32x32", "label": "32×32 Fortress Corridors", "path": "maps/fortress_corridors_32x32.xml", "size": "32x32"},
+    {"id": "cross_barricade_32x32", "label": "32×32 Cross Barricade", "path": "maps/cross_barricade_32x32.xml", "size": "32x32"},
+    {"id": "basesWorkers32x32A", "label": "32×32 Open Bases", "path": "maps/basesWorkers32x32A.xml", "size": "32x32"},
+    {"id": "8x8", "label": "8×8 Rapid Skirmish", "path": "maps/8x8/basesWorkers8x8.xml", "size": "8x8"},
+]
+
+
 def resolve_map_path(map_size: str) -> str:
-    if map_size == "8x8":
-        return "maps/8x8/basesWorkers8x8.xml"
-    if map_size == "16x16":
-        return "maps/16x16/basesWorkers16x16.xml"
+    for item in MAP_CATALOG:
+        if map_size == item["id"] or map_size == item["path"]:
+            return item["path"]
     if map_size == "32x32":
-        return "maps/basesWorkers32x32A.xml"
+        return "maps/arena_chambers_32x32.xml"
     return map_size
 
 
@@ -235,20 +245,21 @@ class ArenaManager:
             return True
         return False
 
-    def launch_swing_visual(self, p0_weights: List[float], p1_weights: List[float], map_size: str, max_cycles: int = 6000) -> int:
+    def launch_swing_visual(self, p0_weights: List[float], p1_spec: Any, map_size: str, max_cycles: int = 6000) -> int:
         w0 = "EVOLVED:" + ";".join(f"{float(w):.4f}" for w in p0_weights)
-        w1 = "EVOLVED:" + ";".join(f"{float(w):.4f}" for w in p1_weights)
+        if isinstance(p1_spec, list):
+            w1 = "EVOLVED:" + ";".join(f"{float(w):.4f}" for w in p1_spec)
+        else:
+            w1 = str(p1_spec)
         map_path = resolve_map_path(map_size)
         cmd = [
             "java",
             "-cp",
-            _classpath(),
-            "bridge.DualEvolvedVisualRunner",
+            os.pathsep.join(["lib/*", "bin"]),
+            "tests.EvolvedVisualGameRunner",
             w0,
             w1,
             map_path,
-            str(max_cycles),
-            "20",
         ]
         proc = subprocess.Popen(
             cmd,

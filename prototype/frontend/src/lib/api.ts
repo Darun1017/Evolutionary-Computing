@@ -1,7 +1,11 @@
 import type {
   AlgorithmInfo,
+  ChampionInfo,
   CounterEvolutionDoc,
+  DirectChampionshipResult,
+  GeminiTranslationResult,
   GeneMetadata,
+  MapCatalogItem,
   RunDocument,
   RunListItem,
 } from "@/types/research";
@@ -207,18 +211,108 @@ export async function fetchCounterResult(counterId: string): Promise<CounterEvol
   return res.json();
 }
 
+export const MAP_CATALOG_OPTIONS: MapCatalogItem[] = [
+  { id: "16x16", label: "16×16 Standard (basesWorkers16x16)", path: "maps/16x16/basesWorkers16x16.xml", size: "16x16" },
+  { id: "arena_chambers_32x32", label: "32×32 Arena Chambers", path: "maps/arena_chambers_32x32.xml", size: "32x32" },
+  { id: "chambers32x32", label: "32×32 Chambers", path: "maps/chambers32x32.xml", size: "32x32" },
+  { id: "fortress_corridors_32x32", label: "32×32 Fortress Corridors", path: "maps/fortress_corridors_32x32.xml", size: "32x32" },
+  { id: "cross_barricade_32x32", label: "32×32 Cross Barricade", path: "maps/cross_barricade_32x32.xml", size: "32x32" },
+  { id: "basesWorkers32x32A", label: "32×32 Open Bases", path: "maps/basesWorkers32x32A.xml", size: "32x32" },
+];
+
+export const ARENA_BOT_OPTIONS = [
+  "LightRush",
+  "WorkerRush",
+  "EconomyRush",
+  "HeavyDefense",
+  "RangedRush",
+  "EvolvedBrainAI",
+  "EconomyMilitaryRush",
+  "WorkerRushPlusPlus",
+];
+
 export async function watchShowdownMatch(payload: {
   p0_weights: number[];
-  p1_weights: number[];
+  p1_weights?: number[];
+  p1_bot?: string;
   map_size: string;
   mode: "web" | "gui";
   period_ms?: number;
+  max_cycles?: number;
 }): Promise<{ mode: string; session_id?: string; pid?: number }> {
-  const res = await fetch(`${API_BASE}/api/showdown/watch`, {
+  const res = await fetch(`${API_BASE}/api/match/watch`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`Failed to start visual viewer: ${res.status}`);
+  return res.json();
+}
+
+export async function startHumanMatch(payload: {
+  opponent_bot: string;
+  map_size: string;
+  max_cycles?: number;
+}): Promise<{ session_id: string; opponent_bot: string; map_path: string }> {
+  const res = await fetch(`${API_BASE}/api/human-match/start`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Failed to launch Human RTS window: ${res.status}`);
+  return res.json();
+}
+
+export async function finishHumanMatch(sessionId: string): Promise<void> {
+  await fetch(`${API_BASE}/api/human-match/${encodeURIComponent(sessionId)}/finish`, {
+    method: "POST",
+  });
+}
+
+export async function stopHumanMatch(sessionId: string): Promise<void> {
+  await fetch(`${API_BASE}/api/human-match/${encodeURIComponent(sessionId)}/stop`, {
+    method: "POST",
+  });
+}
+
+export async function translateGeminiStrategy(payload: {
+  prompt: string;
+  api_key?: string;
+}): Promise<GeminiTranslationResult> {
+  const res = await fetch(`${API_BASE}/api/gemini/translate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    let msg = `Gemini API error (${res.status})`;
+    try {
+      const err = await res.json();
+      if (err.detail) msg = err.detail;
+    } catch {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+export async function fetchPreEvolvedChampions(): Promise<Record<string, ChampionInfo>> {
+  const res = await fetch(`${API_BASE}/api/champions`);
+  if (!res.ok) throw new Error(`Failed to load champions`);
+  const d = await res.json();
+  return d.champions || {};
+}
+
+export async function runDirectChampionship(payload: {
+  theta_evaluator: number[];
+  map_size: string;
+  games_per_rival: number;
+  rival_keys?: string[];
+}): Promise<DirectChampionshipResult> {
+  const res = await fetch(`${API_BASE}/api/championship/run`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Direct Championship failed: ${res.status}`);
   return res.json();
 }
