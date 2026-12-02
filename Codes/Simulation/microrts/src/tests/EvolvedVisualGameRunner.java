@@ -83,6 +83,11 @@ public class EvolvedVisualGameRunner {
         String ai2Type = args.length > 1 ? args[1] : "RandomBiased";
         String mapPath = args.length > 2 ? args[2] : "maps/4x4/basesWorkers4x4.xml";
 
+        if (ai1Arg.equalsIgnoreCase("HUMAN")) {
+            HumanVsAIRunner.runMatch(ai2Type, mapPath, 10000, 100, false);
+            return;
+        }
+
         UnitTypeTable utt = new UnitTypeTable();
         PhysicalGameState pgs = PhysicalGameState.load(mapPath, utt);
         GameState gs = new GameState(pgs, utt);
@@ -93,7 +98,12 @@ public class EvolvedVisualGameRunner {
         } else {
             ai1 = createAI(ai1Arg, utt);
         }
-        AI ai2 = createAI(ai2Type, utt);
+        AI ai2;
+        if (ai2Type.startsWith("EVOLVED:")) {
+            ai2 = createEvolvedAI(ai2Type, utt);
+        } else {
+            ai2 = createAI(ai2Type, utt);
+        }
 
         JFrame w = PhysicalGameStatePanel.newVisualizer(gs, 640, 640, false,
                 PhysicalGameStatePanel.COLORSCHEME_BLACK);
