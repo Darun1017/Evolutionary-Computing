@@ -2,15 +2,16 @@
 gemini_translator.py
 Translates a natural-language RTS strategy prompt into a validated
 20-dimensional normalized vector theta_gemini in [0, 1]^20 matching
-Codes/SEM7_ERv2.py and EvolvedBrainAI.java via Gemini (gemini-2.5-flash).
+Codes/SEM7_ERv2.py and EvolvedBrainAI.java via Gemini Flash models,
+with deterministic backup 20D strategy fallback on API/model errors.
 """
 
 import json
 import os
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 from google import genai
-from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, Field
 
@@ -82,26 +83,122 @@ MICRO-COMBAT (12 genes):
 Return strict JSON matching the schema. Clamp all values between 0.0 and 1.0."""
 
 
+# Validated 20D backup vectors aligned strictly with WEIGHT_NAMES[0..19]
+BACKUP_ARCHETYPES: List[Tuple[Tuple[str, ...], str, str, List[float]]] = [
+    (
+        ("worker rush", "worker swarm", "workers fight", "probe rush"),
+        "Backup Worker Swarm Rush",
+        "Fallback 20D preset emphasizing aggressive early worker mobilization, eco pressure, and immediate skirmishing.",
+        [0.95, 0.45, 0.90, 0.60, 0.10, 0.10, 0.90, 0.95, 0.10, 0.20, 0.15, 0.30, 0.80, 0.10, 0.90, 0.75, 0.10, 0.05, 0.85, 0.70],
+    ),
+    (
+        ("light", "rush", "aggressive", "fast", "early", "harass", "pressure"),
+        "Backup Light Infantry Rush",
+        "Fallback 20D preset prioritizing fast single-barracks Light unit streaming with low worker cap and relentless eco harassment.",
+        [0.25, 0.22, 0.78, 0.90, 0.15, 0.25, 0.12, 0.92, 0.20, 0.30, 0.25, 0.55, 0.35, 0.25, 0.75, 0.65, 0.20, 0.30, 0.10, 0.80],
+    ),
+    (
+        ("boom", "economy", "expand", "second base", "heavy", "two barracks", "late"),
+        "Backup Macro Boom & Heavy Push",
+        "Fallback 20D preset scaling to high worker saturation, rapid second base expansion, dual barracks, and grouped Heavy/Ranged timing attacks.",
+        [0.85, 0.75, 0.25, 0.20, 0.65, 0.70, 0.45, 0.40, 0.75, 0.65, 0.60, 0.75, 0.55, 0.60, 0.35, 0.45, 0.85, 0.75, 0.05, 0.75],
+    ),
+    (
+        ("turtle", "defend", "defense", "counter", "ranged", "perimeter", "hold"),
+        "Backup Turtle Defense & Ranged",
+        "Fallback 20D preset establishing wide perimeter defense, strong counter-rush response, and grouped high-range kiting waves.",
+        [0.70, 0.55, 0.55, 0.25, 0.35, 0.85, 0.35, 0.28, 0.65, 0.85, 0.70, 0.90, 0.75, 0.50, 0.30, 0.40, 0.80, 0.55, 0.15, 0.85],
+    ),
+]
+
+DEFAULT_BACKUP_VECTOR: List[float] = [
+    0.65, 0.45, 0.40, 0.65, 0.45, 0.60, 0.25, 0.70, 0.45, 0.55,
+    0.50, 0.70, 0.50, 0.50, 0.55, 0.55, 0.60, 0.55, 0.10, 0.75,
+]
+
+
 def _clamp01(x: float) -> float:
     return round(max(0.0, min(1.0, float(x))), 4)
 
 
+def build_backup_strategy(prompt: str, reason: str) -> Dict[str, Any]:
+    low = (prompt or "").lower()
+    chosen_name = "Backup Balanced Mixed Tactician"
+    chosen_summary = (
+        "Default backup 20D strategy balancing steady worker economy, mixed Light/Ranged production, "
+        "and grouped timing attacks (applied automatically after Gemini API fallback)."
+    )
+    chosen_vec = list(DEFAULT_BACKUP_VECTOR)
+
+    best_hits = 0
+    for keywords, name, summary, vec in BACKUP_ARCHETYPES:
+        hits = sum(1 for kw in keywords if kw in low)
+        if hits > best_hits:
+            best_hits = hits
+            chosen_name = name
+            chosen_summary = f"{summary} (Automatic backup after Gemini fallback)."
+            chosen_vec = list(vec)
+
+    vector = [_clamp01(v) for v in chosen_vec]
+    genes: List[Dict[str, Any]] = []
+    for idx, val in enumerate(vector):
+        meta = GENE_METADATA[idx]
+        genes.append({
+            **meta,
+            "value": val,
+            "evidence": f"Backup archetype value = {val:.2f} ({meta['java_rule']})",
+        })
+
+    return {
+        "strategy_name": chosen_name,
+        "summary": chosen_summary,
+        "prompt": (prompt or "").strip(),
+        "vector": vector,
+        "genes": genes,
+        "model": "backup-default-20d",
+        "fallback_used": True,
+        "fallback_reason": reason[:240],
+    }
+
+
+def _read_dotenv_key() -> str:
+    """Read GEMINI_API_KEY from backend/.env, prototype/.env, or repo root .env if present."""
+    here = Path(__file__).resolve()
+    for candidate in (here.parent / ".env", here.parents[1] / ".env", here.parents[2] / ".env"):
+        if candidate.is_file():
+            try:
+                for line in candidate.read_text(encoding="utf-8").splitlines():
+                    stripped = line.strip()
+                    if not stripped or stripped.startswith("#") or "=" not in stripped:
+                        continue
+                    k, v = stripped.split("=", 1)
+                    if k.strip() == "GEMINI_API_KEY":
+                        return v.strip().strip('"').strip("'")
+            except Exception:
+                continue
+    return ""
+
+
 def translate_prompt_to_strategy(prompt: str, api_key: Optional[str] = None) -> Dict[str, Any]:
-    key = (api_key or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
+    key = (
+        (api_key or "").strip()
+        or _read_dotenv_key()
+        or os.environ.get("GEMINI_API_KEY", "").strip()
+    )
     if not key:
-        raise ValueError(
-            "GEMINI_API_KEY is not configured. Set the GEMINI_API_KEY environment variable or enter an API key in the UI."
+        return build_backup_strategy(
+            prompt,
+            reason="GEMINI_API_KEY not configured — using default backup 20D vector.",
         )
 
     client = genai.Client(
         api_key=key,
-        http_options=types.HttpOptions(timeout=18000),
+        http_options=types.HttpOptions(timeout=12000),
     )
     candidate_models = [
         "gemini-3.1-flash-lite-preview",
         "gemini-3-flash-preview",
         "gemini-2.5-flash",
-        "gemini-flash-latest",
     ]
     response = None
     used_model = candidate_models[0]
@@ -120,39 +217,49 @@ def translate_prompt_to_strategy(prompt: str, api_key: Optional[str] = None) -> 
             )
             used_model = model_name
             break
-        except (genai_errors.ClientError, genai_errors.ServerError) as e:
-            if getattr(e, "code", None) in (404, 429, 500, 502, 503, 504):
-                last_err = e
-                continue
-            raise
+        except Exception as e:
+            last_err = e
+            continue
+
     if response is None:
-        raise last_err or RuntimeError("No supported Gemini Flash model succeeded.")
+        return build_backup_strategy(
+            prompt,
+            reason=f"Gemini model unavailable ({last_err}); using backup 20D vector.",
+        )
 
-    raw_text = response.text
-    if not raw_text:
-        raise RuntimeError("Gemini returned an empty response.")
+    try:
+        raw_text = response.text
+        if not raw_text:
+            raise RuntimeError("Gemini returned an empty response.")
 
-    parsed = json.loads(raw_text)
-    weights_obj = parsed.get("weights", {})
+        parsed = json.loads(raw_text)
+        weights_obj = parsed.get("weights", {})
 
-    vector: List[float] = []
-    genes: List[Dict[str, Any]] = []
-    for idx, name in enumerate(WEIGHT_NAMES):
-        entry = weights_obj.get(name, {})
-        val = _clamp01(entry.get("value", 0.5))
-        reason = str(entry.get("reason", "Default midpoint"))
-        vector.append(val)
-        genes.append({
-            **GENE_METADATA[idx],
-            "value": val,
-            "evidence": reason,
-        })
+        vector: List[float] = []
+        genes: List[Dict[str, Any]] = []
+        for idx, name in enumerate(WEIGHT_NAMES):
+            entry = weights_obj.get(name, {})
+            val = _clamp01(entry.get("value", 0.5))
+            reason = str(entry.get("reason", "Default midpoint"))
+            vector.append(val)
+            genes.append({
+                **GENE_METADATA[idx],
+                "value": val,
+                "evidence": reason,
+            })
 
-    return {
-        "strategy_name": str(parsed.get("strategy_name", "Gemini Strategy")),
-        "summary": str(parsed.get("summary", "")),
-        "prompt": prompt.strip(),
-        "vector": vector,
-        "genes": genes,
-        "model": used_model,
-    }
+        return {
+            "strategy_name": str(parsed.get("strategy_name", "Gemini Strategy")),
+            "summary": str(parsed.get("summary", "")),
+            "prompt": prompt.strip(),
+            "vector": vector,
+            "genes": genes,
+            "model": used_model,
+            "fallback_used": False,
+            "fallback_reason": None,
+        }
+    except Exception as e:
+        return build_backup_strategy(
+            prompt,
+            reason=f"Gemini response parse error ({e}); using backup 20D vector.",
+        )

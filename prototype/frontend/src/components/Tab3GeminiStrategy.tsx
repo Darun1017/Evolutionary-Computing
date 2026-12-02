@@ -181,6 +181,12 @@ export function Tab3GeminiStrategy() {
             {errorMsg}
           </div>
         )}
+
+        {geminiResult?.fallback_used && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+            Backup 20D Strategy Activated ({geminiResult.model}): {geminiResult.fallback_reason || "Gemini model unavailable"} — simulation and Tab 5 auto-sync are running with this backup vector.
+          </div>
+        )}
       </div>
 
       {/* Live Map Simulation + Extracted Gemini 20D Strategy */}

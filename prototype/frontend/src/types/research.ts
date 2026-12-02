@@ -406,6 +406,8 @@ export interface GeminiTranslationResult {
   vector: number[];
   genes: ExtractedGene[];
   model: string;
+  fallback_used?: boolean;
+  fallback_reason?: string | null;
 }
 
 export interface ChampionInfo {

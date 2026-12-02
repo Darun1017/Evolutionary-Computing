@@ -395,10 +395,9 @@ def stop_human_match(session_id: str) -> Dict[str, Any]:
 def gemini_translate(req: GeminiTranslateRequest) -> Dict[str, Any]:
     try:
         return translate_prompt_to_strategy(req.prompt, api_key=req.api_key)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Gemini translation error: {e}")
+        from gemini_translator import build_backup_strategy
+        return build_backup_strategy(req.prompt, reason=f"Gemini route fallback: {e}")
 
 
 # ═══════════════════════════════════════════════════════════════
